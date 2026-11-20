@@ -392,6 +392,22 @@
     .btn-todo-icon.del:hover { border-color: var(--vermilion); color: var(--vermilion); }
     .todo-age { font-size: 10px; color: var(--gold); margin-left: 6px; white-space: nowrap; }
     .todo-age.old { color: var(--vermilion); font-weight: 700; }
+    .todo-title-btn {
+      margin-left: auto; background: none; border: 1px solid transparent; border-radius: 6px;
+      color: var(--text-faint); font-size: 12px; cursor: pointer; padding: 0 4px; line-height: 20px; font-family: inherit;
+    }
+    .todo-title-btn + .todo-title-btn { margin-left: 0; }
+    .todo-title-btn:hover { border-color: var(--line); color: var(--text); background: var(--surface); }
+    .todo-cal-note { font-size: 11px; color: var(--text-faint); margin: 2px 0 5px; }
+    .todo-cal-note a { color: var(--indigo); cursor: pointer; text-decoration: underline; }
+    .todo-cal-note.err { color: var(--vermilion); }
+    .todo-item.cal-event { background: #eef3f9; border-color: #cfdcec; border-left-color: var(--indigo); }
+    .todo-item.cal-event input[type="checkbox"] { accent-color: var(--indigo); }
+    .cal-steps { font-size: 12px; color: var(--text-soft); line-height: 1.7; padding-left: 18px; margin: 0 0 12px; }
+    .cal-steps code { font-size: 11px; background: var(--line-soft); padding: 0 4px; border-radius: 4px; }
+    .cal-result { font-size: 12px; margin-top: 8px; min-height: 18px; }
+    .cal-result.ok { color: var(--green); }
+    .cal-result.err { color: var(--vermilion); }
     .todo-task-label { font-size: 10px; color: var(--text-faint); margin: 6px 0 3px; border-top: 1px dashed var(--line-soft); padding-top: 5px; }
     .todo-add-input {
       width: 100%; box-sizing: border-box; margin-top: 2px;
@@ -1151,6 +1167,33 @@
     </div>
     <div class="entry-detail-meta" id="entryDetailMeta"></div>
     <div id="entryDetailBody"></div>
+  </div>
+</div>
+
+<!-- Calendar Link Modal（Googleカレンダー連携の設定） -->
+<div class="memo-modal" id="calendarLinkModal" style="display:none;">
+  <div class="memo-modal-card" style="max-width:520px;">
+    <div class="memo-modal-header">
+      <h3>Googleカレンダー連携</h3>
+      <button class="btn-close-modal" onclick="closeCalendarLink()">&#x2715;</button>
+    </div>
+    <ol class="cal-steps">
+      <li>カレンダーのアカウント（5番）で <a href="https://script.google.com/u/5/home" target="_blank" rel="noopener">Apps Script</a> を開き「新しいプロジェクト」</li>
+      <li>下の合言葉を決めてから「コードをコピー」→ エディタの中身を全部置き換えて保存</li>
+      <li>「デプロイ」→「新しいデプロイ」→ 種類「ウェブアプリ」／実行ユーザー「自分」／アクセス「全員」→ 許可を承認</li>
+      <li>表示された <code>…/exec</code> のURLを下に貼って「保存して接続テスト」</li>
+    </ol>
+    <div class="habit-form-grid">
+      <div class="habit-form-row"><label>合言葉</label><input type="text" id="calLinkKey" placeholder="推測されにくい文字列"></div>
+      <div class="habit-form-row"><label>URL</label><input type="text" id="calLinkUrl" placeholder="https://script.google.com/macros/s/…/exec"></div>
+    </div>
+    <textarea id="calScriptCode" readonly style="display:none;width:100%;height:140px;font-size:11px;font-family:monospace;margin-top:8px;"></textarea>
+    <div class="cal-result" id="calLinkResult"></div>
+    <div class="form-actions" style="margin-top:10px;flex-wrap:wrap;">
+      <button class="btn btn-secondary" onclick="copyCalendarScript()">コードをコピー</button>
+      <button class="btn btn-secondary" id="calUnlinkBtn" onclick="unlinkCalendar()">連携を解除</button>
+      <button class="btn btn-primary" onclick="saveCalendarLink()">保存して接続テスト</button>
+    </div>
   </div>
 </div>
 
@@ -2242,14 +2285,17 @@
     const checks = loadTodoChecks(dateStr);
     const habits = habitsForDate(dateStr);
     const tasks  = tasksForDate(dateStr);
+    const events = calendarEventsCached(dateStr) || [];
     return {
-      total: habits.length + tasks.length,
-      done:  habits.filter(h => !!checks[`habit:${h.id}`]).length + tasks.filter(t => t.doneOn === dateStr).length,
+      total: habits.length + events.length + tasks.length,
+      done:  habits.filter(h => !!checks[`habit:${h.id}`]).length
+           + events.filter(ev => !!checks[`cal:${ev.id}`]).length
+           + tasks.filter(t => t.doneOn === dateStr).length,
     };
   }
 
   // Googleカレンダーの予定作成画面のURL（保存はユーザーが押すまで行われない）
-  const GCAL_ACCOUNT = 4;
+  const GCAL_ACCOUNT = 5;
   function gcalUrl(title, dateStr, timeStr) {
     const pad = n => String(n).padStart(2, '0');
     const fmt = d => `${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}T${pad(d.getHours())}${pad(d.getMinutes())}00`;
@@ -2280,6 +2326,139 @@
       window.open(b.dataset.gcal, '_blank', 'noopener');
     });
     label.appendChild(b);
+  }
+
+  // ===== Googleカレンダーの予定を読み込む（Apps Script 経由） =====
+  const CAL_REFRESH_MS = 10 * 60 * 1000;
+  const calState = { inflight: new Set(), error: {}, lastTry: {} };
+  function calCacheKey(d) { return 'calCache_' + d; }
+  function calendarEventsCached(d) {
+    try { const c = JSON.parse(localStorage.getItem(calCacheKey(d)) || 'null'); return c ? c.events : null; }
+    catch (e) { return null; }
+  }
+  function calendarFetchedAt(d) {
+    try { const c = JSON.parse(localStorage.getItem(calCacheKey(d)) || 'null'); return c ? c.at : 0; }
+    catch (e) { return 0; }
+  }
+  async function fetchCalendarEvents(d, link) {
+    link = link || memoData.calendarLink;
+    if (!link || !link.url) throw new Error('未設定');
+    const u = new URL(link.url);
+    u.searchParams.set('key', link.key || '');
+    u.searchParams.set('date', d);
+    const res = await fetch(u.toString());
+    if (!res.ok) throw new Error('通信エラー ' + res.status);
+    let json;
+    try { json = await res.json(); } catch (e) { throw new Error('応答を読めませんでした（URLかデプロイ設定を確認）'); }
+    if (json.error === 'forbidden') throw new Error('合言葉が一致しません');
+    if (json.error) throw new Error(json.error);
+    const events = (json.events || []).map(ev => ({ id: ev.id, title: ev.title || '(無題)', allDay: !!ev.allDay, start: ev.start, end: ev.end }));
+    localStorage.setItem(calCacheKey(d), JSON.stringify({ at: Date.now(), events }));
+    return events;
+  }
+  // 必要なら裏で取得し、終わったらToDo欄だけ描き直す
+  function ensureCalendarEvents(d, force) {
+    if (!memoData.calendarLink || !memoData.calendarLink.url) return;
+    if (calState.inflight.has(d)) return;
+    // 成功・失敗どちらでも10分は自動で取り直さない（失敗時の連続再試行を防ぐ）
+    const last = Math.max(calendarFetchedAt(d), calState.lastTry[d] || 0);
+    if (!force && Date.now() - last < CAL_REFRESH_MS) return;
+    calState.lastTry[d] = Date.now();
+    calState.inflight.add(d);
+    fetchCalendarEvents(d)
+      .then(() => { delete calState.error[d]; })
+      .catch(e => { calState.error[d] = e.message || String(e); })
+      .finally(() => { calState.inflight.delete(d); if (selectedDate === d) rerenderTodoSection(); });
+  }
+  function calTimeLabel(ev) {
+    if (ev.allDay) return '終日';
+    const t = iso => { const x = new Date(iso); return `${x.getHours()}:${String(x.getMinutes()).padStart(2, '0')}`; };
+    return `${t(ev.start)}-${t(ev.end)}`;
+  }
+
+  // 連携設定モーダル
+  function calendarScriptCode(secret) {
+    return `const SECRET = ${JSON.stringify(secret || 'ここに合言葉')};   // アプリに入れた合言葉と同じ
+function doGet(e) {
+  const p = e.parameter || {};
+  if (p.key !== SECRET) return out({ error: 'forbidden' });
+  const [y, m, d] = String(p.date || '').split('-').map(Number);
+  if (!y) return out({ error: 'bad date' });
+  const start = new Date(y, m - 1, d), end = new Date(y, m - 1, d + 1);
+  const events = [];
+  CalendarApp.getAllOwnedCalendars().forEach(cal => {
+    if (cal.isHidden()) return;
+    cal.getEvents(start, end).forEach(ev => {
+      events.push({
+        id: ev.getId() + '@' + ev.getStartTime().getTime(),
+        title: ev.getTitle(),
+        allDay: ev.isAllDayEvent(),
+        start: ev.getStartTime().toISOString(),
+        end: ev.getEndTime().toISOString(),
+      });
+    });
+  });
+  events.sort((a, b) => (a.allDay === b.allDay ? a.start.localeCompare(b.start) : a.allDay ? -1 : 1));
+  return out({ events });
+}
+function out(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+`;
+  }
+  function openCalendarLink() {
+    const link = memoData.calendarLink || {};
+    const randomKey = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
+    document.getElementById('calLinkKey').value = link.key || randomKey();
+    document.getElementById('calLinkUrl').value = link.url || '';
+    document.getElementById('calScriptCode').style.display = 'none';
+    document.getElementById('calUnlinkBtn').style.display = link.url ? '' : 'none';
+    const r = document.getElementById('calLinkResult');
+    r.textContent = ''; r.className = 'cal-result';
+    document.getElementById('calendarLinkModal').style.display = 'flex';
+  }
+  function closeCalendarLink() { document.getElementById('calendarLinkModal').style.display = 'none'; }
+  async function copyCalendarScript() {
+    const code = calendarScriptCode(document.getElementById('calLinkKey').value.trim());
+    const ta = document.getElementById('calScriptCode');
+    const r = document.getElementById('calLinkResult');
+    try {
+      await navigator.clipboard.writeText(code);
+      r.textContent = 'コードをコピーしました（合言葉入り）'; r.className = 'cal-result ok';
+    } catch (e) {
+      ta.value = code; ta.style.display = ''; ta.select();   // コピーできない環境では手動で
+      r.textContent = '下の枠を全選択してコピーしてください'; r.className = 'cal-result';
+    }
+  }
+  async function saveCalendarLink() {
+    const key = document.getElementById('calLinkKey').value.trim();
+    const url = document.getElementById('calLinkUrl').value.trim();
+    const r = document.getElementById('calLinkResult');
+    if (!key || !url) { r.textContent = '合言葉とURLを入力してください'; r.className = 'cal-result err'; return; }
+    if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(url)) {
+      r.textContent = 'Apps Script のウェブアプリURL（https://script.google.com/…/exec）を貼ってください'; r.className = 'cal-result err'; return;
+    }
+    r.textContent = '接続テスト中…'; r.className = 'cal-result';
+    const link = { url, key };
+    try {
+      const events = await fetchCalendarEvents(selectedDate || todayStr(), link);
+      memoData.calendarLink = link;
+      await saveMemos('calendarLink');
+      delete calState.error[selectedDate];
+      r.textContent = `接続できました。${events.length}件の予定を読み込みました`; r.className = 'cal-result ok';
+      document.getElementById('calUnlinkBtn').style.display = '';
+      rerenderTodoSection();
+    } catch (e) {
+      r.textContent = '接続できませんでした：' + (e.message || e); r.className = 'cal-result err';
+    }
+  }
+  async function unlinkCalendar() {
+    if (!confirm('Googleカレンダー連携を解除しますか？')) return;
+    memoData.calendarLink = null;
+    await saveMemos('calendarLink');
+    Object.keys(localStorage).filter(k => k.startsWith('calCache_')).forEach(k => localStorage.removeItem(k));
+    closeCalendarLink();
+    rerenderTodoSection();
   }
 
   // 今日のToDoセクションだけを作り直す（入力中の右パネルには触らない）
@@ -2334,6 +2513,23 @@
     totalEl.id = 'todayTodoTotal';
     totalEl.style.cssText = 'font-size:11px;font-weight:600;color:#a1651f;background:#fbf4e4;border-radius:3px;padding:1px 5px;';
     title.appendChild(totalEl);
+    const linked = !!(memoData.calendarLink && memoData.calendarLink.url);
+    if (linked) {
+      const reload = document.createElement('button');
+      reload.type = 'button';
+      reload.className = 'todo-title-btn';
+      reload.textContent = '↻';
+      reload.title = 'カレンダーの予定を読み込み直す';
+      reload.addEventListener('click', () => { ensureCalendarEvents(D, true); rerenderTodoSection(); });
+      title.appendChild(reload);
+    }
+    const gear = document.createElement('button');
+    gear.type = 'button';
+    gear.className = 'todo-title-btn';
+    gear.textContent = '⚙';
+    gear.title = 'Googleカレンダー連携の設定';
+    gear.addEventListener('click', openCalendarLink);
+    title.appendChild(gear);
     sec.appendChild(title);
 
     function refreshTodoRate() {
@@ -2366,11 +2562,62 @@
       sec.appendChild(label);
     });
 
+    // 予定（Googleカレンダー）
+    const calLbl = document.createElement('div');
+    calLbl.className = 'todo-task-label';
+    calLbl.textContent = '予定';
+    if (habitItems.length) sec.appendChild(calLbl);
+    const events = linked ? (calendarEventsCached(D) || []) : [];
+    if (!linked) {
+      const note = document.createElement('div');
+      note.className = 'todo-cal-note';
+      note.innerHTML = '<a>Googleカレンダーと連携する</a>';
+      note.querySelector('a').addEventListener('click', openCalendarLink);
+      sec.appendChild(note);
+    } else {
+      ensureCalendarEvents(D);
+      const busy = calState.inflight.has(D), err = calState.error[D];
+      if (err) {
+        const note = document.createElement('div');
+        note.className = 'todo-cal-note err';
+        note.innerHTML = `予定を読み込めませんでした（${escHtml(err)}） <a>再試行</a>`;
+        note.querySelector('a').addEventListener('click', () => { ensureCalendarEvents(D, true); rerenderTodoSection(); });
+        sec.appendChild(note);
+      } else if (!events.length) {
+        const note = document.createElement('div');
+        note.className = 'todo-cal-note';
+        note.textContent = busy && calendarEventsCached(D) === null ? '予定を読み込み中…' : '予定はありません';
+        sec.appendChild(note);
+      }
+    }
+    events.forEach(ev => {
+      const label = document.createElement('label');
+      label.className = 'todo-item cal-event';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      const key = `cal:${ev.id}`;
+      cb.checked = !!checks[key];
+      cb.addEventListener('change', async () => {
+        const a = checksData.activeTimer;
+        if (cb.checked && a && a.dateStr === D && a.key === key) await stopActiveTimer(false);
+        await saveTodoCheck(D, key, cb.checked);
+        refreshTodoRate();
+        refreshTimerUI();
+      });
+      const span = document.createElement('span');
+      span.className = 'todo-item-text';
+      span.innerHTML = `<span style="color:#7d8ea6;font-size:10px;margin-right:5px;">${calTimeLabel(ev)}</span>` + linkifyText(ev.title);
+      label.appendChild(cb);
+      label.appendChild(span);
+      appendTimerUI(label, key, ev.title);   // カレンダーの予定には📅を付けない
+      sec.appendChild(label);
+    });
+
     // タスク（チェックするまで毎日繰り越し）
     const lbl = document.createElement('div');
     lbl.className = 'todo-task-label';
     lbl.textContent = 'タスク';
-    if (habitItems.length) sec.appendChild(lbl);
+    sec.appendChild(lbl);
 
     taskItems.forEach(t => {
       const label = document.createElement('label');
@@ -2982,7 +3229,7 @@
 
 
   // ===== MEMO DATA =====
-  let memoData = { idea: [], maxim: [], ekohiki: [], rules: [], tasks: [], goal: '', weeklyGoals: {}, monthlyGoals: {}, bookmarks: [], like: [], dislike: [], habits: [] };
+  let memoData = { idea: [], maxim: [], ekohiki: [], rules: [], tasks: [], calendarLink: null, goal: '', weeklyGoals: {}, monthlyGoals: {}, bookmarks: [], like: [], dislike: [], habits: [] };
 
   function getWeekKey(dateStr) {
     const d = new Date(dateStr), dow = (d.getDay()+6)%7;
@@ -3008,17 +3255,18 @@
       memoData.habits       = JSON.parse(localStorage.getItem('habitMemos')   || '[]');
       memoData.rules        = JSON.parse(localStorage.getItem('ruleMemos')    || '[]');
       memoData.tasks        = JSON.parse(localStorage.getItem('taskMemos')    || '[]');
-    } catch { memoData = { idea: [], maxim: [], ekohiki: [], rules: [], tasks: [], goal: '', weeklyGoals: {}, monthlyGoals: {}, bookmarks: [], like: [], dislike: [], habits: [] }; }
+      memoData.calendarLink = JSON.parse(localStorage.getItem('calendarLink') || 'null');
+    } catch { memoData = { idea: [], maxim: [], ekohiki: [], rules: [], tasks: [], calendarLink: null, goal: '', weeklyGoals: {}, monthlyGoals: {}, bookmarks: [], like: [], dislike: [], habits: [] }; }
   }
 
   async function loadMemosFromFirestore() {
     try {
       const ref = db.collection('users').doc(currentUser.uid).collection('memos');
-      const [ideaDoc, maximDoc, ekohikiDoc, goalDoc, weekDoc, monthDoc, bmDoc, likeDoc, dislikeDoc, habitsDoc, rulesDoc, tasksDoc] = await Promise.all([
+      const [ideaDoc, maximDoc, ekohikiDoc, goalDoc, weekDoc, monthDoc, bmDoc, likeDoc, dislikeDoc, habitsDoc, rulesDoc, tasksDoc, calDoc] = await Promise.all([
         ref.doc('idea').get(), ref.doc('maxim').get(), ref.doc('ekohiki').get(), ref.doc('goal').get(),
         ref.doc('weeklyGoals').get(), ref.doc('monthlyGoals').get(),
         ref.doc('bookmarks').get(), ref.doc('like').get(), ref.doc('dislike').get(), ref.doc('habits').get(),
-        ref.doc('rules').get(), ref.doc('tasks').get()
+        ref.doc('rules').get(), ref.doc('tasks').get(), ref.doc('calendarLink').get()
       ]);
       memoData.idea         = ideaDoc.exists      ? ideaDoc.data().entries      || [] : [];
       memoData.maxim        = maximDoc.exists     ? maximDoc.data().entries     || [] : [];
@@ -3032,6 +3280,7 @@
       memoData.habits       = habitsDoc.exists    ? habitsDoc.data().entries    || [] : [];
       memoData.rules        = rulesDoc.exists     ? rulesDoc.data().entries     || [] : [];
       memoData.tasks        = tasksDoc.exists     ? tasksDoc.data().entries     || [] : [];
+      memoData.calendarLink = calDoc.exists       ? calDoc.data().entries       || null : null;
     } catch(e) { console.error('Memo load error:', e); }
   }
 
@@ -3055,6 +3304,7 @@
       else if (type === 'ekohiki')   localStorage.setItem('ekohikiMemos', JSON.stringify(memoData.ekohiki));
       else if (type === 'rules')     localStorage.setItem('ruleMemos',    JSON.stringify(memoData.rules));
       else if (type === 'tasks')     localStorage.setItem('taskMemos',    JSON.stringify(memoData.tasks));
+      else if (type === 'calendarLink') localStorage.setItem('calendarLink', JSON.stringify(memoData.calendarLink));
       else localStorage.setItem(type === 'idea' ? 'ideaMemos' : 'maximMemos', JSON.stringify(memoData[type]));
     }
   }
@@ -3968,7 +4218,7 @@
     const payload = {
       exportedAt: new Date().toISOString(),
       outputs: loadData(),
-      memos:   memoData,
+      memos:   { ...memoData, calendarLink: undefined },   // 合言葉は書き出さない
       checks:  checksData,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -4101,6 +4351,7 @@
   bindOverlayClose('likedislikeModal', closeLikeDislikeModal, ['ldInput']);
   bindOverlayClose('learningModal',    closeLearningModal,    []);   // 閲覧のみ
   bindOverlayClose('entryDetailModal', closeEntryDetail,      []);   // 閲覧のみ（下の一覧は閉じない）
+  bindOverlayClose('calendarLinkModal', closeCalendarLink,    []);
   bindOverlayClose('bookmarkModal',    closeBookmarkModal,    []);   // 閲覧のみ
 
   // Ctrl+Enter（Macは Cmd+Enter）で、いま入力している場所に応じて保存する
