@@ -1183,11 +1183,18 @@
 <div class="memo-modal" id="entryDetailModal" style="display:none;">
   <div class="memo-modal-card">
     <div class="memo-modal-header">
-      <h3>アウトプットの詳細</h3>
-      <button class="btn-close-modal" onclick="closeEntryDetail()">&#x2715;</button>
+      <h3 id="entryDetailTitle">アウトプットの詳細</h3>
+      <div style="display:flex;align-items:center;gap:4px;">
+        <button class="btn-export-data" id="entryDetailEditBtn" onclick="startEntryDetailEdit()" title="このアウトプットを修正する">✎ 修正</button>
+        <button class="btn-close-modal" onclick="closeEntryDetail()">&#x2715;</button>
+      </div>
     </div>
     <div class="entry-detail-meta" id="entryDetailMeta"></div>
     <div id="entryDetailBody"></div>
+    <div class="form-actions" id="entryDetailActions" style="display:none;margin-top:10px;">
+      <button class="btn btn-secondary" onclick="cancelEntryDetailEdit()">キャンセル</button>
+      <button class="btn btn-primary" onclick="saveEntryDetailEdit()" title="Ctrl+Enterでも保存できます">保存</button>
+    </div>
   </div>
 </div>
 
@@ -4149,52 +4156,160 @@ function out(obj) {
   // ===== アウトプットの詳細（全項目） =====
   const DETAIL_SKIP_KEYS = new Set(['id', 'category', 'createdAt', 'updatedAt']);
   const DETAIL_LEGACY_LABELS = { emotion: '今日の感情' };   // 今は入力欄が無い旧項目
+  // 詳細モーダルの状態（閲覧 or 修正中）
+  let entryDetail = { dateStr: null, entryId: null, editing: false, original: null };
+  function findEntry(dateStr, entryId) {
+    return (loadData()[dateStr] || []).find(o => o.id === entryId) || null;
+  }
+  function detailKeysFor(entry, category) {
+    // カテゴリの項目定義の順 → 定義に無いが値がある旧項目
+    const keys = fieldsFor(category).map(f => f.key);
+    Object.keys(entry).forEach(k => {
+      if (!keys.includes(k) && !DETAIL_SKIP_KEYS.has(k) && typeof entry[k] === 'string' && entry[k].trim()) keys.push(k);
+    });
+    return keys;
+  }
+  function detailLabel(key, category, short) {
+    return DETAIL_LEGACY_LABELS[key] || fieldLabel(key, category, short ? { short: true } : undefined);
+  }
+
   function openEntryDetail(dateStr, entryId) {
-    const entry = (loadData()[dateStr] || []).find(o => o.id === entryId);
-    if (!entry) return;
+    if (!findEntry(dateStr, entryId)) return;
+    entryDetail = { dateStr, entryId, editing: false, original: null };
+    renderEntryDetail();
+    const modal = document.getElementById('entryDetailModal');
+    modal.style.display = 'flex';
+    modal.querySelector('.memo-modal-card').scrollTop = 0;
+  }
+
+  function renderEntryDetail() {
+    const { dateStr, entryId, editing } = entryDetail;
+    const entry = findEntry(dateStr, entryId);
+    if (!entry) { document.getElementById('entryDetailModal').style.display = 'none'; return; }
+    document.getElementById('entryDetailTitle').textContent = editing ? 'アウトプットの修正' : 'アウトプットの詳細';
+    document.getElementById('entryDetailEditBtn').style.display = editing ? 'none' : '';
+    document.getElementById('entryDetailActions').style.display = editing ? '' : 'none';
+
     const meta = document.getElementById('entryDetailMeta');
     meta.innerHTML = '';
     const d = document.createElement('span');
     d.className = 'entry-detail-date';
     d.textContent = formatDateJP(dateStr);
     meta.appendChild(d);
-    if (entry.category) {
-      const cat = categoryInfo(entry.category);
-      const badge = document.createElement('span');
-      badge.className = `category-badge ${cat.cls}`;
-      badge.textContent = cat.label;
-      meta.appendChild(badge);
-    }
-
-    // 書いた時の順番（カテゴリごとの項目定義）→ 定義に無い旧項目
-    const keys = fieldsFor(entry.category).map(f => f.key);
-    Object.keys(entry).forEach(k => {
-      if (!keys.includes(k) && !DETAIL_SKIP_KEYS.has(k) && typeof entry[k] === 'string') keys.push(k);
-    });
     const body = document.getElementById('entryDetailBody');
     body.innerHTML = '';
-    keys.forEach(key => {
-      const val = entry[key];
-      if (!val || !String(val).trim()) return;
-      const item = document.createElement('div');
-      item.className = `learning-entry${key === 'conceptualization' ? ' conceptualization' : ''}`;
-      const label = document.createElement('div');
-      label.className = 'learning-entry-label';
-      label.textContent = DETAIL_LEGACY_LABELS[key] || fieldLabel(key, entry.category, { short: true });
-      const text = document.createElement('div');
-      text.className = 'learning-entry-text';
-      text.innerHTML = linkifyText(val);
-      item.appendChild(label);
-      item.appendChild(text);
-      body.appendChild(item);
-    });
-    if (!body.children.length) body.innerHTML = '<div class="empty-message">内容がありません</div>';
 
-    const modal = document.getElementById('entryDetailModal');
-    modal.style.display = 'flex';
-    modal.querySelector('.memo-modal-card').scrollTop = 0;
+    if (!editing) {
+      if (entry.category) {
+        const cat = categoryInfo(entry.category);
+        const badge = document.createElement('span');
+        badge.className = `category-badge ${cat.cls}`;
+        badge.textContent = cat.label;
+        meta.appendChild(badge);
+      }
+      detailKeysFor(entry, entry.category).forEach(key => {
+        const val = entry[key];
+        if (!val || !String(val).trim()) return;
+        const item = document.createElement('div');
+        item.className = `learning-entry${key === 'conceptualization' ? ' conceptualization' : ''}`;
+        const label = document.createElement('div');
+        label.className = 'learning-entry-label';
+        label.textContent = detailLabel(key, entry.category, true);
+        const text = document.createElement('div');
+        text.className = 'learning-entry-text';
+        text.innerHTML = linkifyText(val);
+        item.appendChild(label);
+        item.appendChild(text);
+        body.appendChild(item);
+      });
+      if (!body.children.length) body.innerHTML = '<div class="empty-message">内容がありません</div>';
+      return;
+    }
+
+    // ---- 修正モード：カテゴリ＋全項目（空の項目も入力できる） ----
+    const wrap = document.createElement('div');
+    wrap.innerHTML = categorySelectHTML('ed_category', entry.category || '');
+    body.appendChild(wrap);
+    const fields = document.createElement('div');
+    fields.id = 'entryDetailFields';
+    body.appendChild(fields);
+    buildEntryDetailFields(entry, entry.category || '', null);
+    document.getElementById('ed_category').addEventListener('change', e => {
+      // カテゴリを変えたら項目を組み替える（入力済みの内容はキー単位で引き継ぐ）
+      buildEntryDetailFields(entry, e.target.value, readEntryDetailFields());
+    });
   }
+
+  function buildEntryDetailFields(entry, category, carry) {
+    const box = document.getElementById('entryDetailFields');
+    const defs = fieldsFor(category);
+    const keys = detailKeysFor(entry, category);
+    box.innerHTML = keys.map(k => {
+      const def = defs.find(f => f.key === k) || {};
+      const val = carry && k in carry ? carry[k] : (entry[k] || '');
+      return `<div class="form-field">
+        <label>${escHtml(detailLabel(k, category, false))}</label>
+        <textarea id="ed_${k}" data-key="${k}" rows="2"${def.tall ? ' style="min-height:168px;"' : ''}>${escHtml(val)}</textarea>
+      </div>`;
+    }).join('');
+  }
+  function readEntryDetailFields() {
+    const out = {};
+    document.querySelectorAll('#entryDetailFields textarea[data-key]').forEach(t => { out[t.dataset.key] = t.value; });
+    return out;
+  }
+  function entryDetailSnapshot() {
+    return JSON.stringify({ c: document.getElementById('ed_category')?.value || '', f: readEntryDetailFields() });
+  }
+  function entryDetailDirty() {
+    return entryDetail.editing && entryDetail.original !== null && entryDetailSnapshot() !== entryDetail.original;
+  }
+
+  function startEntryDetailEdit() {
+    entryDetail.editing = true;
+    renderEntryDetail();
+    entryDetail.original = entryDetailSnapshot();
+    document.querySelector('#entryDetailModal .memo-modal-card').scrollTop = 0;
+  }
+  function cancelEntryDetailEdit() {
+    if (entryDetailDirty() && !confirm('修正内容を破棄しますか？')) return;
+    entryDetail.editing = false; entryDetail.original = null;
+    renderEntryDetail();
+  }
+  async function saveEntryDetailEdit() {
+    const { dateStr, entryId } = entryDetail;
+    const data = loadData();
+    const dayData = data[dateStr];
+    if (!dayData) return;
+    const idx = dayData.findIndex(e => e.id === entryId);
+    if (idx === -1) return;
+    const entry = dayData[idx];
+    entry.category = document.getElementById('ed_category')?.value || '';
+    const vals = readEntryDetailFields();
+    Object.entries(vals).forEach(([k, v]) => { entry[k] = (v || '').trim(); });
+    entry.updatedAt = new Date().toISOString();
+    await saveDataForDate(dateStr, dayData);
+
+    // ブックマークは本文を写しで持っているので合わせて更新
+    let bmChanged = false;
+    (memoData.bookmarks || []).forEach(b => {
+      if (b.entryId === entryId && b.fieldKey in vals && b.text !== entry[b.fieldKey]) { b.text = entry[b.fieldKey]; bmChanged = true; }
+    });
+    if (bmChanged) await saveMemos('bookmarks');
+
+    entryDetail.editing = false; entryDetail.original = null;
+    renderEntryDetail();
+    // 開いている一覧と画面を最新に
+    if (document.getElementById('learningModal').style.display === 'flex') renderLearningList();
+    if (document.getElementById('bookmarkModal').style.display === 'flex') renderBookmarkList();
+    renderCalendar();
+    renderLeftPanel();
+    if (dateStr === selectedDate) renderRightPanel();
+  }
+
   function closeEntryDetail() {
+    if (entryDetailDirty() && !confirm('修正内容が保存されていません。閉じますか？')) return;
+    entryDetail.editing = false; entryDetail.original = null;
     document.getElementById('entryDetailModal').style.display = 'none';
   }
   function appendDetailButton(card, dateStr, entryId) {
@@ -4455,6 +4570,9 @@ function out(obj) {
     if (isOpen('memoModal') && /^(memoInput|memoRuleTitle|memoRuleReason|memoRuleDate)$/.test(id)) { e.preventDefault(); saveMemoEntry(); return; }
     if (isOpen('likedislikeModal') && id === 'ldInput')   { e.preventDefault(); saveLDEntry();   return; }
     if (isOpen('goalModal') && /^goal(Input|WeekInput|MonthInput)$/.test(id)) { e.preventDefault(); saveGoal(); return; }
+
+    // 詳細モーダルの修正
+    if (isOpen('entryDetailModal') && entryDetail.editing && id.startsWith('ed_')) { e.preventDefault(); saveEntryDetailEdit(); return; }
 
     // 新規アウトプットフォーム
     if (id.startsWith('nf_')) { e.preventDefault(); saveNewOutput(); return; }
