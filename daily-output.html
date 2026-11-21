@@ -456,6 +456,17 @@
     .btn-memo.bookmark:hover  { background: var(--gold-soft); }
     .btn-memo.likedislike { border-color: #ecc4d4; color: #bb4f79; }
     .btn-memo.likedislike:hover { background: #fdf0f5; }
+    .btn-memo.settings { flex-basis: 100%; color: var(--text-soft); }
+    .btn-memo.settings:hover { background: var(--line-soft); }
+    .settings-section { margin-bottom: 16px; }
+    .settings-section-title { font-size: 12px; font-weight: 700; color: var(--ink-700); margin-bottom: 8px; letter-spacing: .5px; }
+    .settings-row {
+      display: flex; align-items: center; gap: 10px; padding: 9px 12px; margin-bottom: 6px;
+      border: 1px solid var(--line-soft); border-radius: 10px; background: #fff; cursor: pointer; font-size: 13px;
+    }
+    .settings-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--indigo); cursor: pointer; }
+    .settings-row .settings-desc { margin-left: auto; font-size: 11px; color: var(--text-faint); }
+    .settings-note { font-size: 11px; color: var(--text-faint); margin-top: 4px; }
 
     /* ===== BOOKMARK BUTTON IN ENTRY ===== */
     .btn-bookmark {
@@ -498,6 +509,16 @@
       box-shadow: inset 0 -1px 0 rgba(0,0,0,.15);
     }
     .goal-banner:hover { filter: brightness(1.07); }
+    .goal-banner { position: relative; }
+    .banner-hide-btn {
+      position: absolute; top: 50%; right: 12px; transform: translateY(-50%);
+      background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.28); border-radius: 7px;
+      color: #fff; font-family: inherit; font-size: 11px; font-weight: 700; letter-spacing: 0;
+      padding: 3px 8px; cursor: pointer; opacity: .55; transition: opacity .18s, background .18s;
+      text-shadow: none;
+    }
+    .goal-banner:hover .banner-hide-btn, .banner-hide-btn:focus { opacity: 1; }
+    .banner-hide-btn:hover { background: rgba(255,255,255,.26); }
 
     /* ===== MAXIM BANNER ===== */
     .maxim-banner {
@@ -1170,6 +1191,30 @@
   </div>
 </div>
 
+<!-- Settings Modal -->
+<div class="memo-modal" id="settingsModal" style="display:none;">
+  <div class="memo-modal-card" style="max-width:460px;">
+    <div class="memo-modal-header">
+      <h3>設定</h3>
+      <button class="btn-close-modal" onclick="closeSettingsModal()">&#x2715;</button>
+    </div>
+    <div class="settings-section">
+      <div class="settings-section-title">画面上部の表示</div>
+      <label class="settings-row"><input type="checkbox" id="setBannerGoal"    onchange="setBannerVisible('goal', this.checked)">目標<span class="settings-desc">目標管理の全体目標</span></label>
+      <label class="settings-row"><input type="checkbox" id="setBannerMaxim"   onchange="setBannerVisible('maxim', this.checked)">格言<span class="settings-desc">格言メモから日替わり</span></label>
+      <label class="settings-row"><input type="checkbox" id="setBannerEkohiki" onchange="setBannerVisible('ekohiki', this.checked)">えこひいき<span class="settings-desc">日替わりで1項目</span></label>
+      <div class="settings-note">この端末だけの設定です（スマホとPCで別々に決められます）</div>
+    </div>
+    <div class="settings-section">
+      <div class="settings-section-title">Googleカレンダー連携</div>
+      <div class="settings-row" style="cursor:default;">
+        <span id="setCalStatus"></span>
+        <button class="btn btn-secondary" style="margin-left:auto;padding:5px 12px;font-size:12px;" onclick="openCalendarLink()">連携の設定</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- Calendar Link Modal（Googleカレンダー連携の設定） -->
 <div class="memo-modal" id="calendarLinkModal" style="display:none;">
   <div class="memo-modal-card" style="max-width:520px;">
@@ -1232,7 +1277,11 @@
 </header>
 
 <!-- 目標バナー -->
-<div class="goal-banner" id="goalBanner" style="display:none;" onclick="openGoalModal()"></div>
+<div class="goal-banner" id="goalBanner" style="display:none;" onclick="openGoalModal()">
+  <span id="goalText"></span>
+  <button class="banner-hide-btn" type="button" title="目標を非表示にする（設定からいつでも再表示できます）"
+          onclick="event.stopPropagation(); setBannerVisible('goal', false);">非表示</button>
+</div>
 
 <!-- 格言バナー（格言登録後に表示） -->
 <div class="maxim-banner" id="maximBanner" style="display:none;">
@@ -1281,6 +1330,7 @@
       <button class="btn-memo learning"    onclick="openLearningModal()">学びの一覧</button>
       <button class="btn-memo bookmark"    onclick="openBookmarkModal()">⭐ ブックマーク</button>
       <button class="btn-memo likedislike" onclick="openLikeDislikeModal()">好き/嫌い</button>
+      <button class="btn-memo settings"    onclick="openSettingsModal()">⚙ 設定</button>
     </div>
     <div class="left-extra" id="leftExtra"></div>
     <div class="video-box" id="videoBox">
@@ -2448,6 +2498,7 @@ function out(obj) {
       r.textContent = `接続できました。${events.length}件の予定を読み込みました`; r.className = 'cal-result ok';
       document.getElementById('calUnlinkBtn').style.display = '';
       rerenderTodoSection();
+      syncSettingsModal();
     } catch (e) {
       r.textContent = '接続できませんでした：' + (e.message || e); r.className = 'cal-result err';
     }
@@ -2459,6 +2510,7 @@ function out(obj) {
     Object.keys(localStorage).filter(k => k.startsWith('calCache_')).forEach(k => localStorage.removeItem(k));
     closeCalendarLink();
     rerenderTodoSection();
+    syncSettingsModal();
   }
 
   // 今日のToDoセクションだけを作り直す（入力中の右パネルには触らない）
@@ -3310,9 +3362,36 @@ function out(obj) {
   }
 
   // 格言バナー（日付ベースのシードでランダム選択）
+  // ===== 画面上部バナーの表示設定（端末ごと） =====
+  const BANNER_DEFAULTS = { goal: true, maxim: true, ekohiki: true };
+  function bannerPrefs() {
+    try { return { ...BANNER_DEFAULTS, ...JSON.parse(localStorage.getItem('bannerPrefs') || '{}') }; }
+    catch (e) { return { ...BANNER_DEFAULTS }; }
+  }
+  function setBannerVisible(name, visible) {
+    const prefs = bannerPrefs();
+    prefs[name] = !!visible;
+    localStorage.setItem('bannerPrefs', JSON.stringify(prefs));
+    updateGoalBanner(); updateMaximBanner(); updateEkohikiBanner();
+    syncSettingsModal();
+  }
+  function syncSettingsModal() {
+    const prefs = bannerPrefs();
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.checked = v; };
+    set('setBannerGoal', prefs.goal); set('setBannerMaxim', prefs.maxim); set('setBannerEkohiki', prefs.ekohiki);
+    const st = document.getElementById('setCalStatus');
+    if (st) st.textContent = (memoData.calendarLink && memoData.calendarLink.url) ? '連携中' : '未連携';
+  }
+  function openSettingsModal() {
+    syncSettingsModal();
+    document.getElementById('settingsModal').style.display = 'flex';
+  }
+  function closeSettingsModal() { document.getElementById('settingsModal').style.display = 'none'; }
+
   function updateMaximBanner() {
     const banner = document.getElementById('maximBanner');
     const textEl = document.getElementById('maximText');
+    if (!bannerPrefs().maxim) { banner.style.display = 'none'; return; }
     if (!memoData.maxim || memoData.maxim.length === 0) { banner.style.display = 'none'; return; }
     const seed = parseInt(todayStr().replace(/-/g, ''));
     const idx  = seed % memoData.maxim.length;
@@ -3324,6 +3403,7 @@ function out(obj) {
   function updateEkohikiBanner() {
     const banner = document.getElementById('ekohikiBanner');
     const textEl = document.getElementById('ekohikiText');
+    if (!bannerPrefs().ekohiki) { banner.style.display = 'none'; return; }
     if (!memoData.ekohiki || memoData.ekohiki.length === 0) { banner.style.display = 'none'; return; }
     const rawText = memoData.ekohiki[0].text;
     const items = rawText.split(/\d+\.\s+/).map(s => s.trim()).filter(Boolean);
@@ -3337,8 +3417,8 @@ function out(obj) {
   // 目標バナー
   function updateGoalBanner() {
     const banner = document.getElementById('goalBanner');
-    if (!memoData.goal) { banner.style.display = 'none'; return; }
-    banner.textContent = memoData.goal;
+    if (!bannerPrefs().goal || !memoData.goal) { banner.style.display = 'none'; return; }
+    document.getElementById('goalText').textContent = memoData.goal;
     banner.style.display = 'block';
   }
 
@@ -4352,6 +4432,7 @@ function out(obj) {
   bindOverlayClose('learningModal',    closeLearningModal,    []);   // 閲覧のみ
   bindOverlayClose('entryDetailModal', closeEntryDetail,      []);   // 閲覧のみ（下の一覧は閉じない）
   bindOverlayClose('calendarLinkModal', closeCalendarLink,    []);
+  bindOverlayClose('settingsModal',    closeSettingsModal,    []);
   bindOverlayClose('bookmarkModal',    closeBookmarkModal,    []);   // 閲覧のみ
 
   // Ctrl+Enter（Macは Cmd+Enter）で、いま入力している場所に応じて保存する
