@@ -1203,6 +1203,7 @@
       <label class="settings-row"><input type="checkbox" id="setBannerGoal"    onchange="setBannerVisible('goal', this.checked)">目標<span class="settings-desc">目標管理の全体目標</span></label>
       <label class="settings-row"><input type="checkbox" id="setBannerMaxim"   onchange="setBannerVisible('maxim', this.checked)">格言<span class="settings-desc">格言メモから日替わり</span></label>
       <label class="settings-row"><input type="checkbox" id="setBannerEkohiki" onchange="setBannerVisible('ekohiki', this.checked)">えこひいき<span class="settings-desc">日替わりで1項目</span></label>
+      <label class="settings-row"><input type="checkbox" id="setBannerAccount" onchange="setBannerVisible('account', this.checked)">アカウント<span class="settings-desc">右上のメールアドレス</span></label>
       <div class="settings-note">この端末だけの設定です（スマホとPCで別々に決められます）</div>
     </div>
     <div class="settings-section">
@@ -1532,6 +1533,7 @@
     if (user.photoURL) { avatar.src = user.photoURL; avatar.style.display = ''; }
     else               { avatar.style.display = 'none'; }
     email.textContent = user.email || user.displayName || '';
+    applyAccountPref();
     info.style.display = 'flex';
   }
 
@@ -3363,7 +3365,7 @@ function out(obj) {
 
   // 格言バナー（日付ベースのシードでランダム選択）
   // ===== 画面上部バナーの表示設定（端末ごと） =====
-  const BANNER_DEFAULTS = { goal: true, maxim: true, ekohiki: true };
+  const BANNER_DEFAULTS = { goal: true, maxim: true, ekohiki: true, account: true };
   function bannerPrefs() {
     try { return { ...BANNER_DEFAULTS, ...JSON.parse(localStorage.getItem('bannerPrefs') || '{}') }; }
     catch (e) { return { ...BANNER_DEFAULTS }; }
@@ -3372,15 +3374,21 @@ function out(obj) {
     const prefs = bannerPrefs();
     prefs[name] = !!visible;
     localStorage.setItem('bannerPrefs', JSON.stringify(prefs));
-    updateGoalBanner(); updateMaximBanner(); updateEkohikiBanner();
+    updateGoalBanner(); updateMaximBanner(); updateEkohikiBanner(); applyAccountPref();
     syncSettingsModal();
   }
   function syncSettingsModal() {
     const prefs = bannerPrefs();
     const set = (id, v) => { const el = document.getElementById(id); if (el) el.checked = v; };
     set('setBannerGoal', prefs.goal); set('setBannerMaxim', prefs.maxim); set('setBannerEkohiki', prefs.ekohiki);
+    set('setBannerAccount', prefs.account);
     const st = document.getElementById('setCalStatus');
     if (st) st.textContent = (memoData.calendarLink && memoData.calendarLink.url) ? '連携中' : '未連携';
+  }
+  // メールアドレスだけ隠す（アイコンとログアウトは残す）
+  function applyAccountPref() {
+    const el = document.getElementById('userEmail');
+    if (el) el.style.display = bannerPrefs().account ? '' : 'none';
   }
   function openSettingsModal() {
     syncSettingsModal();
