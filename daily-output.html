@@ -1231,7 +1231,7 @@
       <button class="btn-close-modal" onclick="closeCalendarLink()">&#x2715;</button>
     </div>
     <ol class="cal-steps">
-      <li>カレンダーのアカウント（5番）で <a href="https://script.google.com/u/5/home" target="_blank" rel="noopener">Apps Script</a> を開き「新しいプロジェクト」</li>
+      <li>カレンダーのアカウント（1番）で <a href="https://script.google.com/u/1/home" target="_blank" rel="noopener">Apps Script</a> を開き「新しいプロジェクト」</li>
       <li>下の合言葉を決めてから「コードをコピー」→ エディタの中身を全部置き換えて保存</li>
       <li>「デプロイ」→「新しいデプロイ」→ 種類「ウェブアプリ」／実行ユーザー「自分」／アクセス「全員」→ 許可を承認</li>
       <li>表示された <code>…/exec</code> のURLを下に貼って「保存して接続テスト」</li>
@@ -2354,7 +2354,7 @@
   }
 
   // Googleカレンダーの予定作成画面のURL（保存はユーザーが押すまで行われない）
-  const GCAL_ACCOUNT = 5;
+  const GCAL_ACCOUNT = 1;
   function gcalUrl(title, dateStr, timeStr) {
     const pad = n => String(n).padStart(2, '0');
     const fmt = d => `${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}T${pad(d.getHours())}${pad(d.getMinutes())}00`;
